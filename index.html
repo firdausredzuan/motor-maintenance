@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="UTF-8">
+<title>Fan Motor Predictive Maintenance</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, Arial, sans-serif; margin: 0; background: #f0f2f5; color: #222; }
+  header { background: #1a3a5c; color: white; padding: 14px 20px; }
+  header h1 { margin: 0; font-size: 18px; }
+  header small { opacity: 0.8; }
+  main { max-width: 1100px; margin: 20px auto; padding: 0 15px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  .card { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .card h3 { margin: 0 0 12px 0; font-size: 14px; color: #666; text-transform: uppercase; letter-spacing: 0.5px; }
+  .full { grid-column: 1 / -1; }
+  .badge { display: inline-block; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; }
+  .b-ok    { background: #d4edda; color: #155724; }
+  .b-warn  { background: #fff3cd; color: #856404; }
+  .b-crit  { background: #f8d7da; color: #721c24; }
+  .b-info  { background: #d1ecf1; color: #0c5460; }
+  .b-idle  { background: #e2e3e5; color: #383d41; }
+  .status-big { font-size: 24px; padding: 16px; text-align: center; border-radius: 8px; font-weight: bold; }
+  .stat { display: flex; justify-content: space-between; padding: 5px 0; font-size: 13px; border-bottom: 1px solid #eee; }
+  .stat span:last-child { font-weight: 600; font-family: monospace; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .bar-row label { width: 100px; font-size: 13px; color: #555; }
+  .bar-track { flex: 1; height: 20px; background: #e9ecef; border-radius: 10px; overflow: hidden; }
+  .bar-fill { height: 100%; transition: width 0.4s; }
+  .bar-val { width: 50px; text-align: right; font-weight: 600; font-size: 13px; font-family: monospace; }
+  button { padding: 9px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; margin-right: 6px; }
+  .btn-primary { background: #007bff; color: white; }
+  .btn-success { background: #28a745; color: white; }
+  .btn-danger  { background: #dc3545; color: white; }
+  .btn-secondary { background: #6c757d; color: white; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eee; }
+  th { background: #f8f9fa; font-weight: 600; color: #555; }
+  .rec-box { padding: 14px; border-radius: 6px; margin-top: 8px; }
+  .rec-info { background: #d1ecf1; border-left: 4px solid #17a2b8; }
+  .rec-warn { background: #fff3cd; border-left: 4px solid #ffc107; }
+  .rec-crit { background: #f8d7da; border-left: 4px solid #dc3545; }
+  #log { font-family: monospace; font-size: 11px; background: #1e1e1e; color: #d4d4d4; padding: 10px; border-radius: 6px; max-height: 130px; overflow-y: auto; }
+  canvas { max-width: 100%; }
+  input[type=number] { width: 80px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px; }
+  .hint { font-size: 11px; color: #888; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🌀 Fan Motor Predictive Maintenance System</h1>
+  <small>IoT-Based Condition Monitoring &amp; RUL Prediction</small>
+</header>
+
+<main>
+
+  <div class="card full">
+    <div id="status" class="status-big b-idle">Memuatkan...</div>
+    <div id="ai-status" style="text-align:center; margin-top:8px; font-size:13px; color:#666;"></div>
+  </div>
+
+  <div class="card">
+    <h3>📊 Data Sensor Semasa</h3>
+    <div id="live-data"></div>
+  </div>
+
+  <div class="card">
+    <h3>❤️ Health Index (Run Terakhir)</h3>
+    <div id="hi-bars"></div>
+    <div class="stat" style="margin-top:10px; padding-top:10px; border-top:2px solid #333;">
+      <span><b>Overall HI</b></span>
+      <span id="hi-overall" style="font-size:20px;">--</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>🔮 Ramalan (Prediction)</h3>
+    <div class="stat"><span>Trend HI</span><span id="hi-trend">--</span></div>
+    <div class="stat"><span>Anggaran Baki Hayat</span><span id="rul-days">--</span></div>
+    <div class="stat"><span>Bilangan Run direkod</span><span id="run-count">0</span></div>
+    <div class="stat"><span>Status Baseline</span><span id="baseline-status">Belum ada</span></div>
+  </div>
+
+  <div class="card">
+    <h3>🔧 Cadangan Penyelenggaraan</h3>
+    <div id="recommendation" class="rec-box rec-info">Belum ada run.</div>
+  </div>
+
+  <div class="card full">
+    <h3>▶️ Kawalan Ujian Run</h3>
+    <button id="btn-start" class="btn-success" onclick="startRun()">▶ Mula Run</button>
+    <button id="btn-end" class="btn-danger" onclick="endRun()" disabled>⏹ Tamat Run</button>
+    <button class="btn-secondary" onclick="loadAndRender()">🔄 Muat Semula</button>
+    <button class="btn-secondary" onclick="retrain()">🧠 Retrain AI</button>
+    <div id="run-info" style="margin-top:10px; font-size:13px;"></div>
+  </div>
+
+  <div class="card full">
+    <h3>📋 Sejarah Run</h3>
+    <div style="max-height:250px; overflow-y:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>Masa</th><th>Durasi</th>
+            <th>Load</th><th>PF</th><th>Vib RMS</th><th>Crest</th><th>Kurt</th>
+            <th>Temp</th><th>Bearing</th><th>Imb.</th><th>Cap.</th>
+            <th>Thermal</th><th>Volt</th><th><b>HI</b></th>
+          </tr>
+        </thead>
+        <tbody id="runs-table"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card full">
+    <h3>📈 Trend Health Index</h3>
+    <canvas id="hi-chart" width="1000" height="200"></canvas>
+  </div>
+
+  <div class="card full">
+    <h3>⚙️ Konfigurasi</h3>
+    <label>FLC Motor (A): <input type="number" id="cfg-flc" step="0.01" value="0.12"></label>
+    <label style="margin-left:16px;">Baseline Run: <input type="number" id="cfg-baseline-runs" step="1" value="5"></label>
+    <div class="hint">FLC = Full Load Current motor kipas. Baseline Run = bilangan run awal yang dianggap sihat.</div>
+  </div>
+
+  <div class="card full">
+    <h3>📜 Log Sistem</h3>
+    <div id="log"></div>
+  </div>
+
+</main>
+
+<!--<script src="https://cdn.jsdelivr.net/npm/brain.js@2.0.0/dist/browser.min.js"></script>
+<script>
+  if (typeof brain === 'undefined') {
+    document.write('<script src="https://unpkg.com/brain.js@2.0.0/dist/browser.min.js"><\/script>');
+  }
+</script>-->
+<script src="//unpkg.com/brain.js"></script>
+<script>
+const URL = "https://script.google.com/macros/s/AKfycbwwZC6kBp_pwzUsNd-VFxUpdhvPSGUSx-Sc05hwnm7ONE4tcz5G5f5swKEtsZGZZtvnrg/exec";
+const MIN_SAMPLES_TRAIN = 10;
+
+const W_BEARING   = 0.30;
+const W_IMBALANCE = 0.20;
+const W_CAPACITOR = 0.20;
+const W_THERMAL   = 0.20;
+const W_VOLTAGE   = 0.10;
+
+function log(msg) {
+  const el = document.getElementById('log');
+  const time = new Date().toLocaleTimeString();
+  el.innerHTML = `<div>[${time}] ${msg}</div>` + el.innerHTML;
+}
+
+async function apiGet(qs) { return (await fetch(URL + qs)).json(); }
+async function apiPost(body) {
+  return fetch(URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(body)
+  });
+}
+async function fetchData()    { return (await apiGet("?action=data")).rows.slice(1); }
+async function fetchRuns()    { return (await apiGet("?action=runs")).runs; }
+async function fetchBaseline(){ return (await apiGet("?action=baseline")).baseline; }
+async function fetchModel()   { return (await apiGet("?action=model")).model; }
+
+const mean  = a => a.reduce((s, x) => s + x, 0) / a.length;
+const std   = a => { const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x-m)**2, 0) / a.length); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt   = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? '--' : Number(v).toFixed(d);
+
+// ============ AGGREGATE — FILTER IDLE SAMPLES ============
+function aggregateRun(samples, runId) {
+  // Filter sample V=0 (meter off)
+  const valid = samples.filter(s => Number(s[1]) > 0);
+  if (valid.length < 10) return null;
+
+  // BACA DATA MENGGUNAKAN INDEX (0=timestamp, 1=voltage, 2=current, dll)
+  const V = valid.map(s => Number(s[1]) || 0);
+  const I = valid.map(s => Number(s[2]) || 0);
+  const P = valid.map(s => Number(s[3]) || 0);
+  const PF = valid.map(s => Number(s[4]) || 0);
+  const F = valid.map(s => Number(s[5]) || 0);
+  const VR = valid.map(s => Number(s[6]) || 0);
+  const CR = valid.map(s => Number(s[8]) || 0);
+  const KU = valid.map(s => Number(s[9]) || 0);
+  const T = valid.map(s => Number(s[10]) || 0);
+  const KWH = valid.map(s => Number(s[11]) || 0);
+
+  // TAPIS NILAI KWH YANG MELOMPAT TINGGI (GLITCH)
+  let kwh_clean = [];
+  let last_kwh = 0;
+  for (let i = 0; i < KWH.length; i++) {
+    if (KWH[i] - last_kwh > 1.0) {
+      kwh_clean.push(last_kwh); // Guna nilai lama jika ada spike pelik
+    } else {
+      kwh_clean.push(KWH[i]);
+      last_kwh = KWH[i];
+    }
+  }
+
+  const flc = parseFloat(document.getElementById('cfg-flc').value) || 1;
+  const I_mean = mean(I);
+
+  // Kira durasi berdasarkan timestamp sebenar
+  const timeStart = new Date(valid[0][0]).getTime();
+  const timeEnd = new Date(valid[valid.length - 1][0]).getTime();
+  const duration = (timeEnd - timeStart) / 60000; // tukar ke minit
+
+  return {
+    run_id: runId,
+    duration_min: duration,
+    sample_count: valid.length,
+    V_mean: mean(V), V_std: std(V),
+    I_mean: I_mean, I_max: Math.max(...I),
+    load_factor: I_mean / flc,
+    P_mean: mean(P),
+    PF_mean: mean(PF), PF_min: Math.min(...PF),
+    F_mean: mean(F),
+    vib_rms_mean: mean(VR), vib_rms_max: Math.max(...VR), vib_rms_std: std(VR),
+    crest_mean: mean(CR), crest_max: Math.max(...CR),
+    kurt_mean: mean(KU), kurt_max: Math.max(...KU),
+    temp_mean: mean(T), temp_max: Math.max(...T),
+    temp_rise: Math.max(...T) - T[0],
+    kwh_start: kwh_clean[0], 
+    kwh_end: kwh_clean[kwh_clean.length - 1],
+    kwh_used: kwh_clean[kwh_clean.length - 1] - kwh_clean[0]
+  };
+}
+
+// ============ HEALTH INDEX ============
+/*function computeBearingHealth(agg, base) {
+  let s = 1.0;
+  if (base?.vib_rms_mean?.mean) s *= clamp(base.vib_rms_mean.mean / Math.max(agg.vib_rms_mean, 1e-4), 0, 1);
+  else s *= clamp(1 - agg.vib_rms_mean / 0.30, 0, 1);
+  if (agg.crest_mean > 4) s *= clamp(1 - (agg.crest_mean - 4) / 4, 0, 1);
+  if (agg.kurt_mean > 4) s *= clamp(1 - (agg.kurt_mean - 4) / 3, 0, 1);
+  return clamp(s, 0, 1);
+}*/
+function computeBearingHealth(agg, base) {
+  // 1. Skor RMS (50% dalam komponen bearing)
+  let rmsScore = 1.0;
+  if (base?.vib_rms_mean?.mean) {
+    const refRms = base.vib_rms_mean.mean * 1.5;
+    rmsScore = clamp(refRms / Math.max(agg.vib_rms_mean, 1e-4), 0, 1);
+  } else {
+    rmsScore = clamp(1 - agg.vib_rms_mean / 0.80, 0, 1);
+  }
+
+  // 2. Skor Crest Factor (25% dalam komponen bearing) - mula turun selepas 6, sifar pada 16
+  let crestScore = 1.0;
+  if (agg.crest_mean > 6) {
+    crestScore = clamp(1 - (agg.crest_mean - 6) / 10, 0, 1);
+  }
+
+  // 3. Skor Kurtosis (25% dalam komponen bearing) - mula turun selepas 10, sifar pada 150
+  let kurtScore = 1.0;
+  if (agg.kurt_mean > 10) {
+    kurtScore = clamp(1 - (agg.kurt_mean - 10) / 140, 0, 1);
+  }
+
+  const s = 0.50 * rmsScore + 0.25 * crestScore + 0.25 * kurtScore;
+  return clamp(s, 0, 1);
+}
+function computeImbalanceHealth(agg, base) {
+  let s = 1.0;
+  const vibRatio = base?.vib_rms_mean?.mean
+    ? agg.vib_rms_mean / base.vib_rms_mean.mean
+    : agg.vib_rms_mean / 0.10;
+  if (agg.crest_mean < 3.5) s *= clamp(1 / Math.max(vibRatio, 1), 0, 1);
+  return clamp(s, 0, 1);
+}
+function computeCapacitorHealth(agg, base) {
+  let s = 1.0;
+  if (agg.load_factor > 0.3) {
+    const pfRef = base?.PF_mean?.mean || 0.85;
+    s *= clamp(agg.PF_mean / pfRef, 0, 1);
+    if (agg.PF_min < 0.70) s *= clamp(1 - (0.70 - agg.PF_min) / 0.30, 0, 1);
+  }
+  return clamp(s, 0, 1);
+}
+function computeThermalHealth(agg, base) {
+  let s = 1.0;
+  const baseTemp = base?.temp_mean?.mean || 30;
+  s *= clamp(1 - (agg.temp_max - baseTemp) / 40, 0, 1);
+  if (agg.load_factor > 1.0) s *= clamp(1 - (agg.load_factor - 1.0) / 0.3, 0, 1);
+  return clamp(s, 0, 1);
+}
+function computeVoltageHealth(agg) {
+  let s = 1.0;
+  // Gunakan 250V sebagai nilai tengah dan toleransi 40V
+  const nominal = 250; 
+  const tolerance = 40;
+  s *= clamp(1 - Math.abs(agg.V_mean - nominal) / tolerance, 0, 1);
+  s *= clamp(1 - agg.V_std / 10, 0, 1); 
+  return clamp(s, 0, 1);
+}
+function computeHealthIndex(agg, base) {
+  const b = computeBearingHealth(agg, base);
+  const im = computeImbalanceHealth(agg, base);
+  const c = computeCapacitorHealth(agg, base);
+  const t = computeThermalHealth(agg, base);
+  const v = computeVoltageHealth(agg);
+  const hi = W_BEARING*b + W_IMBALANCE*im + W_CAPACITOR*c + W_THERMAL*t + W_VOLTAGE*v;
+  return {
+    bearing: b*100, imbalance: im*100, capacitor: c*100,
+    thermal: t*100, voltage: v*100, overall: hi*100
+  };
+}
+
+// ============ BASELINE ============
+function computeBaseline(runs) {
+  const fields = ['V_mean','V_std','I_mean','load_factor','P_mean','PF_mean','PF_min',
+                  'vib_rms_mean','vib_rms_std','crest_mean','kurt_mean','temp_mean','temp_max'];
+  const baseline = {};
+  fields.forEach(f => {
+    const vals = runs.map(r => Number(r[f]) || 0);
+    baseline[f] = {
+      mean: mean(vals), std: std(vals) || 1e-6,
+      min: Math.min(...vals), max: Math.max(...vals)
+    };
+  });
+  return baseline;
+}
+
+// ============ RUL ============
+function estimateRUL(runs) {
+  if (runs.length < 3) return { slope: 0, days: null, trend: 'Kurang data' };
+  const sorted = runs.slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  const hIs = sorted.map(r => Number(r.health_index) || 0);
+  const times = sorted.map(r => new Date(r.timestamp).getTime());
+  const days = times.map(t => (t - times[0]) / 86400000);
+  const n = hIs.length;
+  const sumX = days.reduce((s, x) => s + x, 0);
+  const sumY = hIs.reduce((s, y) => s + y, 0);
+  const sumXY = days.reduce((s, x, i) => s + x * hIs[i], 0);
+  const sumX2 = days.reduce((s, x) => s + x * x, 0);
+  const denom = n * sumX2 - sumX * sumX;
+  if (Math.abs(denom) < 1e-9) return { slope: 0, days: null, trend: 'Data terlalu rapat' };
+  const slope = (n * sumXY - sumX * sumY) / denom;
+  let trend, estDays = null;
+  if (slope > 0.5) trend = '📈 Meningkat';
+  else if (slope > -0.5) trend = '➡ Stabil';
+  else { trend = '📉 Menurun'; estDays = hIs[hIs.length - 1] / Math.abs(slope); }
+  return { slope, days: estDays, trend };
+}
+
+// ============ RECOMMENDATION ============
+function recommend(hi, rul) {
+  if (!hi) return { class: 'rec-info', text: 'Belum ada run. Mulakan run pertama.' };
+  const components = [
+    { name: 'Bearing',   score: hi.bearing,   action: 'Periksa bearing. Semak pelinciran.' },
+    { name: 'Imbalance', score: hi.imbalance, action: 'Bersihkan bilah kipas. Semak balancing.' },
+    { name: 'Kapasitor', score: hi.capacitor, action: 'Uji kapasitor mula/run. Ganti jika lemah.' },
+    { name: 'Termal',    score: hi.thermal,   action: 'Semak pengudaraan motor.' },
+    { name: 'Voltan',    score: hi.voltage,   action: 'Semak bekalan kuasa.' }
+  ];
+  components.sort((a, b) => a.score - b.score);
+  const worst = components[0];
+  const hiVal = hi.overall;
+  let cls, level, prefix;
+  if (hiVal > 80)      { cls = 'rec-info'; level = 'SIHAT'; prefix = 'Motor sihat. '; }
+  else if (hiVal > 60) { cls = 'rec-warn'; level = 'PERHATIAN'; prefix = 'Pemantauan rapi. '; }
+  else if (hiVal > 40) { cls = 'rec-warn'; level = 'SERVIS'; prefix = 'Jadualkan servis. '; }
+  else                 { cls = 'rec-crit'; level = 'KRITIKAL'; prefix = 'Hentikan operasi. '; }
+  let text = `<b>[${level}]</b> ${prefix}`;
+  text += `Komponen paling lemah: <b>${worst.name} (${fmt(worst.score, 1)}%)</b>. ${worst.action}`;
+  if (rul?.days && rul.days > 0) text += `<br><br>Anggaran baki hayat: <b>~${Math.round(rul.days)} hari</b>.`;
+  return { class: cls, text };
+}
+
+// ============ AI ============
+function labelRun(agg, base) {
+  const hi = computeHealthIndex(agg, base).overall;
+  if (hi > 80) return { ok: 1, warning: 0, critical: 0 };
+  if (hi > 50) return { ok: 0, warning: 1, critical: 0 };
+  return { ok: 0, warning: 0, critical: 1 };
+}
+const AI_FEATURES = ['V_mean','V_std','I_mean','I_max','load_factor','PF_mean','PF_min',
+                     'vib_rms_mean','vib_rms_std','crest_mean','crest_max',
+                     'kurt_mean','kurt_max','temp_mean','temp_max','temp_rise'];
+function computeMinMax(runs) {
+  const mm = {};
+  AI_FEATURES.forEach(f => {
+    const vals = runs.map(r => Number(r[f]) || 0);
+    mm[f] = { min: Math.min(...vals), max: Math.max(...vals) };
+  });
+  return mm;
+}
+function normalizeRun(run, mm) {
+  const out = {};
+  AI_FEATURES.forEach(f => {
+    const v = Number(run[f]) || 0;
+    const { min, max } = mm[f];
+    out[f] = max > min ? (v - min) / (max - min) : 0;
+  });
+  return out;
+}
+async function trainAI(runs, baseline) {
+   if (typeof brain === 'undefined') {
+    log('❌ Pustaka brain.js tidak dapat dimuatkan (semak sambungan internet / ad-blocker).');
+    return null;
+    }    
+  if (runs.length < MIN_SAMPLES_TRAIN) {
+    log(`⚠ AI belum dilatih: perlu ${MIN_SAMPLES_TRAIN} run, ada ${runs.length}`);
+    return null;
+  }
+  const mm = computeMinMax(runs);
+  const trainData = runs.map(r => ({ input: normalizeRun(r, mm), output: labelRun(r, baseline) }));
+  log(`🧠 Training AI dengan ${runs.length} run...`);
+  const net = new brain.NeuralNetwork({ hiddenLayers: [8, 4] });
+  const result = net.train(trainData, { iterations: 2000, errorThresh: 0.01, log: false });
+  log(`✅ AI selesai. Error: ${result.error.toFixed(4)}`);
+  await apiPost({ model: JSON.stringify({
+    net: net.toJSON(), minmax: mm,
+    trained_at: new Date().toISOString(), run_count: runs.length
+  }) });
+  log('💾 Model disimpan');
+  return net;
+}
+async function loadSavedModel() {
+if (typeof brain === 'undefined') {
+  log('❌ Pustaka brain.js tidak dapat dimuatkan (semak sambungan internet / ad-blocker).');
+  return null;
+}    
+  const raw = await fetchModel();
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj.net) return null;
+    const net = new brain.NeuralNetwork();
+    net.fromJSON(obj.net);
+    return { net, minmax: obj.minmax, meta: obj };
+  } catch (e) { return null; }
+}
+
+// ============ RENDER ============
+/*function ruleLabelSample(row) {
+  const v = Number(row[1]) || 0;
+  const i = Number(row[2]) || 0;
+
+  if (v === 0 && i === 0) return 'idle';
+
+  const flc = parseFloat(document.getElementById('cfg-flc').value) || 1;
+  const pf = Number(row[4]) || 0;
+  const vib = Number(row[6]) || 0;
+  const crest = Number(row[8]) || 0;
+  const kurt = Number(row[9]) || 0;
+
+  let danger = 0, warn = 0;
+  if (v < 207 || v > 276) danger++; else if (v < 216 || v > 264) warn++;
+  const ratio = i / flc;
+  if (ratio > 1.10) danger++; else if (ratio > 1.00 || ratio < 0.30) warn++;
+  if (pf < 0.70) danger++; else if (pf < 0.85) warn++;
+  if (vib > 0.30) danger++; else if (vib > 0.10) warn++;
+  if (crest > 6) danger++; else if (crest > 4) warn++;
+  if (kurt > 5) danger++; else if (kurt > 3.5) warn++;
+
+  if (danger >= 1) return 'danger';
+  if (warn >= 2) return 'warning';
+  return 'stable';
+}*/
+
+function ruleLabelSample(row) {
+  const v = Number(row[1]) || 0;
+  const i = Number(row[2]) || 0;
+
+  if (v === 0 && i === 0) return 'idle';
+
+  const flc = parseFloat(document.getElementById('cfg-flc').value) || 1;
+  const pf = Number(row[4]) || 0;
+  const vib = Number(row[6]) || 0;
+  const crest = Number(row[8]) || 0;
+  const kurt = Number(row[9]) || 0;
+
+  let danger = 0, warn = 0;
+  if (v < 207 || v > 276) danger++; else if (v < 216 || v > 264) warn++;
+  const ratio = i / flc;
+  if (ratio > 1.10) danger++; else if (ratio > 1.00 || ratio < 0.30) warn++;
+  if (pf < 0.70) danger++; else if (pf < 0.85) warn++;
+  if (vib > 1.00) danger++; else if (vib > 0.35) warn++;
+  if (crest > 14) danger++; else if (crest > 8) warn++;
+  if (kurt > 150) danger++; else if (kurt > 50) warn++;
+
+  if (danger >= 1) return 'danger';
+  if (warn >= 2) return 'warning';
+  return 'stable';
+}
+
+function renderStatus(ruleLabel, aiLabel) {
+  const el = document.getElementById('status');
+  const map = {
+    idle:    '⏸ Meter OFF / Motor Idle',
+    stable:  '✅ Stabil',
+    warning: '⚠ Perlu Perhatian',
+    danger:  '🔴 Bahaya'
+  };
+  el.textContent = map[ruleLabel] || '--';
+  el.className = 'status-big ' + (
+    ruleLabel === 'stable' ? 'b-ok' :
+    ruleLabel === 'warning' ? 'b-warn' :
+    ruleLabel === 'danger' ? 'b-crit' : 'b-idle'
+  );
+  document.getElementById('ai-status').innerHTML =
+    aiLabel ? `<span class="badge b-info">AI: ${aiLabel}</span>` : '';
+}
+
+function renderLiveData(row) {
+  if (!row) { document.getElementById('live-data').innerHTML = '<i>Tiada data</i>'; return; }
+  const labels = ['Voltan (V)','Arus (A)','Kuasa Aktif (kW)','Power Factor','Frekuensi (Hz)',
+                  'Getaran RMS (g)','Peak (g)','Crest Factor','Kurtosis','Suhu (°C)','Tenaga (kWh)'];
+  const vals = row.slice(1).map(Number);
+  let html = '';
+  labels.forEach((l, i) => {
+    html += `<div class="stat"><span>${l}</span><span>${fmt(vals[i], 3)}</span></div>`;
+  });
+  document.getElementById('live-data').innerHTML = html;
+}
+
+function renderHealthIndex(hi) {
+  const bars = [
+    { name: 'Bearing',   v: hi.bearing },
+    { name: 'Imbalance', v: hi.imbalance },
+    { name: 'Kapasitor', v: hi.capacitor },
+    { name: 'Termal',    v: hi.thermal },
+    { name: 'Voltan',    v: hi.voltage }
+  ];
+  let html = '';
+  bars.forEach(b => {
+    const color = b.v > 80 ? '#28a745' : b.v > 50 ? '#ffc107' : '#dc3545';
+    html += `<div class="bar-row">
+      <label>${b.name}</label>
+      <div class="bar-track"><div class="bar-fill" style="width:${b.v}%;background:${color}"></div></div>
+      <span class="bar-val">${fmt(b.v, 1)}%</span>
+    </div>`;
+  });
+  document.getElementById('hi-bars').innerHTML = html;
+  document.getElementById('hi-overall').textContent = fmt(hi.overall, 1) + '%';
+}
+
+function renderPrediction(rul, runCount, hasBaseline) {
+  document.getElementById('hi-trend').textContent = rul.trend || '--';
+  document.getElementById('rul-days').textContent = rul.days ? `~${Math.round(rul.days)} hari` : '--';
+  document.getElementById('run-count').textContent = runCount;
+  document.getElementById('baseline-status').textContent = hasBaseline ? '✅ Ada' : 'Belum ada';
+}
+
+function renderRecommendation(hi, rul) {
+  const r = recommend(hi, rul);
+  const el = document.getElementById('recommendation');
+  el.className = 'rec-box ' + r.class;
+  el.innerHTML = r.text;
+}
+
+function renderRunsTable(runs) {
+  const tbody = document.getElementById('runs-table');
+  if (!runs.length) {
+    tbody.innerHTML = '<tr><td colspan="15" style="text-align:center;padding:20px;color:#888;">Belum ada run direkod</td></tr>';
+    return;
+  }
+  const sorted = runs.slice().sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  let html = '';
+  sorted.forEach((r, i) => {
+    const hi = Number(r.health_index) || 0;
+    const cls = hi > 80 ? 'b-ok' : hi > 50 ? 'b-warn' : 'b-crit';
+    html += `<tr>
+      <td>${sorted.length - i}</td>
+      <td>${new Date(r.timestamp).toLocaleString()}</td>
+      <td>${fmt(r.duration_min, 1)}m</td>
+      <td>${fmt(r.load_factor * 100, 0)}%</td>
+      <td>${fmt(r.PF_mean, 2)}</td>
+      <td>${fmt(r.vib_rms_mean, 3)}</td>
+      <td>${fmt(r.crest_mean, 2)}</td>
+      <td>${fmt(r.kurt_mean, 2)}</td>
+      <td>${fmt(r.temp_mean, 1)}°</td>
+      <td>${fmt(r.bearing_health, 0)}%</td>
+      <td>${fmt(r.imbalance_health, 0)}%</td>
+      <td>${fmt(r.capacitor_health, 0)}%</td>
+      <td>${fmt(r.thermal_health, 0)}%</td>
+      <td>${fmt(r.voltage_health, 0)}%</td>
+      <td><span class="badge ${cls}">${fmt(hi, 1)}%</span></td>
+    </tr>`;
+  });
+  tbody.innerHTML = html;
+}
+
+function renderChart(runs) {
+  const canvas = document.getElementById('hi-chart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (runs.length < 2) {
+    ctx.fillStyle = '#999'; ctx.font = '14px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('Perlu ≥ 2 run untuk papar trend', W/2, H/2);
+    return;
+  }
+  const sorted = runs.slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  const pad = 40, plotW = W - pad*2, plotH = H - pad*2;
+  ctx.strokeStyle = '#eee'; ctx.lineWidth = 1;
+  for (let y = 0; y <= 100; y += 25) {
+    const py = pad + plotH * (1 - y / 100);
+    ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(W - pad, py); ctx.stroke();
+    ctx.fillStyle = '#999'; ctx.font = '11px Arial'; ctx.textAlign = 'right';
+    ctx.fillText(y + '%', pad - 6, py + 4);
+  }
+  ctx.strokeStyle = '#007bff'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  sorted.forEach((r, i) => {
+    const x = pad + plotW * (i / (sorted.length - 1));
+    const y = pad + plotH * (1 - (Number(r.health_index) || 0) / 100);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  sorted.forEach((r, i) => {
+    const x = pad + plotW * (i / (sorted.length - 1));
+    const hi = Number(r.health_index) || 0;
+    const y = pad + plotH * (1 - hi / 100);
+    ctx.fillStyle = hi > 80 ? '#28a745' : hi > 50 ? '#ffc107' : '#dc3545';
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'white'; ctx.lineWidth = 2; ctx.stroke();
+  });
+}
+
+// ============ RUN STATE ============
+let runStartTime = null;
+let currentModel = null;
+
+function getStoredRun() {
+  const t = localStorage.getItem('run_start_time');
+  return t ? parseInt(t) : null;
+}
+function setStoredRun(t) {
+  if (t) localStorage.setItem('run_start_time', t);
+  else localStorage.removeItem('run_start_time');
+}
+
+function resetRunState() {
+  runStartTime = null;
+  setStoredRun(null);
+  document.getElementById('btn-start').disabled = false;
+  const btnEnd = document.getElementById('btn-end');
+  btnEnd.disabled = true;
+  btnEnd.textContent = '⏹ Tamat Run';
+}
+
+async function startRun() {
+  try {
+    const data = await fetchData();
+    if (data.length === 0) { log('⚠ Tiada data sensor. Pastikan NodeMCU hantar data.'); return; }
+    const latest = data[data.length - 1];
+    const v = Number(latest[1]) || 0;
+    const i = Number(latest[2]) || 0;
+    if (v === 0 && i === 0) {
+      if (!confirm('Meter OFF (V=0, I=0). Run tidak akan bermakna. Teruskan?')) return;
+    } else if (i < 0.1) {
+      if (!confirm('Arus rendah (' + i.toFixed(2) + 'A). Motor mungkin belum berjalan. Teruskan?')) return;
+    }
+  } catch (e) {}
+
+  runStartTime = Date.now();
+  setStoredRun(runStartTime);
+  document.getElementById('btn-start').disabled = true;
+  document.getElementById('btn-end').disabled = false;
+  document.getElementById('run-info').innerHTML =
+    `<span class="badge b-info">Run bermula: ${new Date(runStartTime).toLocaleTimeString()}</span>`;
+  log('▶ Run bermula');
+}
+
+async function endRun() {
+  if (!runStartTime) { log('⚠ Tiada run aktif'); return; }
+  if (!confirm('Tamatkan run dan simpan aggregate?')) return;
+  const btn = document.getElementById('btn-end');
+  btn.disabled = true;
+  btn.textContent = '⏳ Memproses...';
+
+  try {
+    const allData = await fetchData();
+    const runSamples = allData.filter(row => new Date(row[0]).getTime() >= runStartTime);
+    
+    if (runSamples.length < 10) {
+      log(`⚠ Sample tidak cukup (${runSamples.length}). Run dibatalkan.`);
+      resetRunState(); 
+      return;
+    }
+
+    const runs = await fetchRuns();
+    const runId = runs.length + 1;
+    const agg = aggregateRun(runSamples, runId);
+
+    if (!agg) {
+      log('⚠ Sample dengan V>0 tidak cukup. Meter OFF sepanjang run? Run dibatalkan.');
+      resetRunState(); 
+      return;
+    }
+
+    let activeBaseline = await fetchBaseline();
+    const baselineRuns = parseInt(document.getElementById('cfg-baseline-runs').value) || 5;
+
+    if (!activeBaseline && runs.length >= baselineRuns - 1) {
+      const allRuns = runs.concat([{ ...agg, timestamp: new Date().toISOString() }]);
+      activeBaseline = computeBaseline(allRuns.slice(0, baselineRuns));
+      await apiPost({ baseline: activeBaseline });
+      log('✅ Baseline ditubuhkan dari ' + baselineRuns + ' run pertama');
+    }
+
+    const hi = computeHealthIndex(agg, activeBaseline);
+    agg.bearing_health = hi.bearing;
+    agg.imbalance_health = hi.imbalance;
+    agg.capacitor_health = hi.capacitor;
+    agg.thermal_health = hi.thermal;
+    agg.voltage_health = hi.voltage;
+    agg.health_index = hi.overall;
+
+    await apiPost({ run_aggregate: agg });
+    log(`💾 Run #${runId} disimpan. HI = ${fmt(hi.overall, 1)}%`);
+
+    resetRunState(); 
+    document.getElementById('run-info').innerHTML =
+      `<span class="badge b-ok">Run #${runId} selesai — HI: ${fmt(hi.overall, 1)}%</span>`;
+
+    await loadAndRender();
+  } catch (err) {
+    log('❌ Ralat: ' + err.message);
+    resetRunState(); 
+  }
+}
+
+async function retrain() {
+  if (!confirm('Retrain AI?')) return;
+  const runs = await fetchRuns();
+  const baseline = await fetchBaseline();
+  currentModel = await trainAI(runs, baseline);
+  await loadAndRender();
+}
+
+// ============ MAIN RENDER ============
+async function loadAndRender() {
+  try {
+    const [data, runs, baseline] = await Promise.all([fetchData(), fetchRuns(), fetchBaseline()]);
+
+    const stored = getStoredRun();
+    if (stored && !runStartTime) {
+      runStartTime = stored;
+      document.getElementById('btn-start').disabled = true;
+      document.getElementById('btn-end').disabled = false;
+      document.getElementById('run-info').innerHTML =
+        `<span class="badge b-info">Run aktif: ${new Date(stored).toLocaleTimeString()}</span>`;
+    }
+
+    const latest = data.length ? data[data.length - 1] : null;
+    renderLiveData(latest);
+
+    if (latest) {
+      const rl = ruleLabelSample(latest);
+      renderStatus(rl, null);
+    }
+
+    let aiLabel = null;
+    if (runs.length >= MIN_SAMPLES_TRAIN && baseline) {
+      currentModel = await loadSavedModel();
+      if (!currentModel) currentModel = await trainAI(runs, baseline);
+      if (currentModel && runs.length) {
+        const lastRun = runs[runs.length - 1];
+        const inp = normalizeRun(lastRun, currentModel.minmax);
+        const out = currentModel.net.run(inp);
+        const best = Object.keys(out).reduce((a, b) => out[a] > out[b] ? a : b);
+        const conf = (out[best] * 100).toFixed(0);
+        const map = { ok: 'Sihat', warning: 'Perhatian', critical: 'Kritikal' };
+        aiLabel = `${map[best]} (${conf}%)`;
+      }
+    }
+
+    if (latest && aiLabel) renderStatus(ruleLabelSample(latest), aiLabel);
+
+    if (runs.length > 0) {
+      const lastRun = runs[runs.length - 1];
+      renderHealthIndex({
+        bearing:   Number(lastRun.bearing_health) || 0,
+        imbalance: Number(lastRun.imbalance_health) || 0,
+        capacitor: Number(lastRun.capacitor_health) || 0,
+        thermal:   Number(lastRun.thermal_health) || 0,
+        voltage:   Number(lastRun.voltage_health) || 0,
+        overall:   Number(lastRun.health_index) || 0
+      });
+    } else {
+      renderHealthIndex({ bearing: 0, imbalance: 0, capacitor: 0, thermal: 0, voltage: 0, overall: 0 });
+    }
+
+    const rul = estimateRUL(runs);
+    renderPrediction(rul, runs.length, !!baseline);
+
+    const hiLast = runs.length ? {
+      bearing:   Number(runs[runs.length - 1].bearing_health) || 0,
+      imbalance: Number(runs[runs.length - 1].imbalance_health) || 0,
+      capacitor: Number(runs[runs.length - 1].capacitor_health) || 0,
+      thermal:   Number(runs[runs.length - 1].thermal_health) || 0,
+      voltage:   Number(runs[runs.length - 1].voltage_health) || 0,
+      overall:   Number(runs[runs.length - 1].health_index) || 0
+    } : null;
+    renderRecommendation(hiLast, rul);
+
+    renderRunsTable(runs);
+    renderChart(runs);
+
+    log(`🔄 ${data.length} sample, ${runs.length} run, baseline ${baseline ? 'ada' : 'belum'}`);
+  } catch (err) {
+    log('❌ Gagal muat: ' + err.message);
+  }
+}
+
+// Live refresh tiap 15s (tanpa reload penuh)
+setInterval(async () => {
+  try {
+    const data = await fetchData();
+    if (data.length) {
+      const latest = data[data.length - 1];
+      renderLiveData(latest);
+      renderStatus(ruleLabelSample(latest), null);
+    }
+  } catch (e) {}
+}, 15000);
+
+loadAndRender();
+</script>
+</body>
+</html>
